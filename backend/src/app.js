@@ -25,7 +25,7 @@ app.get("/",(req,res)=>{
 
 const start =async ()=>{
     await mongoose.connect(
-  "mongodb://127.0.0.1:27017/manthanmeet"
+  "mongodb+srv://adityadwivedi525:kqrasOXrf6A1kcGw@cluster0.tisdcce.mongodb.net/?appName=Cluster0"
 );
 
 console.log("MongoDB Connected");
