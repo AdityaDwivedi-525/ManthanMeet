@@ -1,27 +1,4 @@
-import { useEffect } from "react";
-import { useNavigate } from "react-router-dom"
-
-const withAuth = (WrappedComponent ) => {
-    const AuthComponent = (props) => {
-        const router = useNavigate();
-
-        const isAuthenticated = () => {
-            if(localStorage.getItem("token")) {
-                return true;
-            } 
-            return false;
-        }
-
-        useEffect(() => {
-            if(!isAuthenticated()) {
-                router("/auth")
-            }
-        }, [])
-
-        return <WrappedComponent {...props} />
-    }
-
-    return AuthComponent;
+import {Navigate} from 'react-router-dom';
+export default function withAuth(WrappedComponent){
+ return function AuthComponent(props){return sessionStorage.getItem('manthan_token')?<WrappedComponent {...props}/>:<Navigate to="/auth" replace/>};
 }
-
-export default withAuth;

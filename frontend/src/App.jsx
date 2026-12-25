@@ -1,48 +1,12 @@
-// import { useState } from 'react'
-// import './App.css'
-// import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
-// import LandingPage from './pages/landing';
-// import Authentication from './pages/authentication';
-
-
-// function App() {
-//   // const [count, setCount] = useState(0)
-
-//   return (
-//     <>
-    
-//     <Router>
-//       <Routes>
-//         <Route path="/" element={<LandingPage/>} />
-//          <Route path='/auth' element={<Authentication />} />
-//       </Routes>
-      
-
-//     </Router>
-//     </>
-//   )
-// }
-
-// export default App
-
 import './App.css';
-import { Routes, Route } from 'react-router-dom';
+import './theme.css';
+import {Routes,Route,Navigate} from 'react-router-dom';
 import LandingPage from './pages/landing';
 import Authentication from './pages/authentication';
-import VideoMeetComponent from './pages/VideoMeet.jsx';
+import MeetingEntry from './pages/MeetingEntry.jsx';
 import HomeComponent from './pages/home';
 import History from './pages/history';
-
-function App() {
-  return (
-    <Routes>
-      <Route path="/" element={<LandingPage />} />
-      <Route path="/auth" element={<Authentication />} />
-       <Route path='/home' element={<HomeComponent />} />
-        <Route path='/history' element={<History />} />
-      <Route path='/:url' element={<VideoMeetComponent />} />
-    </Routes>
-  );
-}
-
-export default App;
+import withAuth from './utils/withAuth.jsx';
+const ProtectedHistory=withAuth(History);
+const ProtectedHome=withAuth(HomeComponent);
+export default function App(){return <Routes><Route path="/" element={<LandingPage/>}/><Route path="/auth" element={<Authentication/>}/><Route path="/home" element={<ProtectedHome/>}/><Route path="/history" element={<ProtectedHistory/>}/><Route path="/join/:url" element={<MeetingEntry/>}/><Route path="/meet/:url" element={<MeetingEntry/>}/><Route path="/:url" element={<MeetingEntry/>}/><Route path="*" element={<Navigate to="/" replace/>}/></Routes>}
