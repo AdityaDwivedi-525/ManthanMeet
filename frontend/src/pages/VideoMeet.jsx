@@ -1,4 +1,5 @@
-import {useEffect,useRef,useState,useContext} from 'react';
+import {useEffect,useEffectEvent,useRef,useState,useContext} from 'react';
+import {saveMeetingSession,clearMeetingSession} from '../utils/meetingSession.js';
 import {useNavigate,useParams,Link} from 'react-router-dom';
 import {io} from 'socket.io-client';
 import VideocamIcon from '@mui/icons-material/Videocam';
@@ -87,10 +88,10 @@ function CallClock({started}) {
  useEffect(()=>{const interval=setInterval(()=>setSeconds(Math.max(0,Math.floor((Date.now()-started)/1000))),1000);return()=>clearInterval(interval)},[started]);
  return <span className="mm-call-clock"><AccessTimeIcon/>{Math.floor(seconds/60).toString().padStart(2,'0')}:{(seconds%60).toString().padStart(2,'0')}</span>
 }
-export default function VideoMeet({entry='guest',create=false}){
+export default function VideoMeet({entry='guest',create=false,resume=null}){
  const {url:room}=useParams(),navigate=useNavigate(),{userData}=useContext(AuthContext);
- const [name,setName]=useState(entry==='account'?(userData?.name||''):''),[joined,setJoined]=useState(false),[status,setStatus]=useState('Ready to join'),[error,setError]=useState(''),[notice,setNotice]=useState(''),[camera,setCamera]=useState(false),[mic,setMic]=useState(false),[sharing,setSharing]=useState(false),[chatOpen,setChatOpen]=useState(false),[messages,setMessages]=useState([]),[message,setMessage]=useState(''),[participants,setParticipants]=useState([]),[localStream,setLocalStream]=useState(null),[busy,setBusy]=useState(false),[hostId,setHostId]=useState(null),[selfId,setSelfId]=useState(null),[peopleOpen,setPeopleOpen]=useState(false),[roster,setRoster]=useState([]),[started,setStarted]=useState(null),[inviteOpen,setInviteOpen]=useState(false),[waiting,setWaiting]=useState(false),[requests,setRequests]=useState([]),[qaAudio,setQaAudio]=useState("");
- const socket=useRef(null),peers=useRef(new Map()),media=useRef({audio:null,video:null,screen:null}),mounted=useRef(true),joining=useRef(false),mediaBusy=useRef(false),hasJoined=useRef(false),guestKey=useRef(null),removed=useRef(false),rtcIce=useRef(iceServers);
+ const [name,setName]=useState(resume?.name||(entry==='account'?(userData?.name||''):'')),[joined,setJoined]=useState(false),[status,setStatus]=useState('Ready to join'),[error,setError]=useState(''),[notice,setNotice]=useState(''),[camera,setCamera]=useState(false),[mic,setMic]=useState(false),[sharing,setSharing]=useState(false),[chatOpen,setChatOpen]=useState(false),[messages,setMessages]=useState([]),[message,setMessage]=useState(''),[participants,setParticipants]=useState([]),[localStream,setLocalStream]=useState(null),[busy,setBusy]=useState(false),[hostId,setHostId]=useState(null),[selfId,setSelfId]=useState(null),[peopleOpen,setPeopleOpen]=useState(false),[roster,setRoster]=useState([]),[started,setStarted]=useState(null),[inviteOpen,setInviteOpen]=useState(false),[waiting,setWaiting]=useState(false),[requests,setRequests]=useState([]),[qaAudio,setQaAudio]=useState("");
+ const socket=useRef(null),peers=useRef(new Map()),media=useRef({audio:null,video:null,screen:null}),mounted=useRef(true),joining=useRef(false),mediaBusy=useRef(false),hasJoined=useRef(false),guestKey=useRef(resume?.guestKey||null),resumeAttempt=useRef(Boolean(resume)),meetingStarted=useRef(resume?.started||null),joinRetry=useRef(null),removed=useRef(false),rtcIce=useRef(iceServers);
  const [pinnedId,setPinnedId]=useState(null),[audioSettings,setAudioSettings]=useState(false),[micDevice,setMicDevice]=useState(""),[rawMic,setRawMic]=useState(false),[micTrack,setMicTrack]=useState(null),[audioTransport,setAudioTransport]=useState(""); const syntheticMedia=import.meta.env.DEV&&['localhost','127.0.0.1'].includes(location.hostname)&&new URLSearchParams(location.search).get('testMedia')==='1';
  const valid=validRoom(room), invite=valid?location.origin+'/join/'+encodeURIComponent(room):'';
  function refresh(){if(mounted.current)setParticipants([...peers.current.values()].map(p=>({id:p.id,name:p.name,stream:p.stream,connection:p.pc.connectionState})))}
@@ -102,8 +103,8 @@ export default function VideoMeet({entry='guest',create=false}){
  function removePeer(id){const p=peers.current.get(id);if(p){p.pc.close();peers.current.delete(id);setPinnedId(current=>current===id?null:current);refresh()}}
  function clearPeers(){for(const p of peers.current.values())p.pc.close();peers.current.clear();setPinnedId(null);refresh()}
  function stopMedia(){for(const key of ['audio','video','screen']){const t=media.current[key];if(t){t.onended=null;t.stop();media.current[key]=null}}}
- function teardown(){joining.current=false;hasJoined.current=false;const s=socket.current;socket.current=null;if(s){s.removeAllListeners();s.emit('leave-call');s.disconnect()}clearPeers();stopMedia()}
- useEffect(()=>{mounted.current=true;const peerMap=peers.current,tracks=media.current;return()=>{mounted.current=false;joining.current=false;hasJoined.current=false;const s=socket.current;socket.current=null;if(s){s.removeAllListeners();s.emit('leave-call');s.disconnect()}for(const p of peerMap.values())p.pc.close();peerMap.clear();for(const k of ['audio','video','screen']){if(tracks[k]){tracks[k].onended=null;tracks[k].stop();tracks[k]=null}}}},[room]);
+ function teardown(){clearMeetingSession(room,guestKey.current);clearTimeout(joinRetry.current);joining.current=false;hasJoined.current=false;const s=socket.current;socket.current=null;if(s){s.removeAllListeners();if(s.connected)s.timeout(1000).emit('leave-call',()=>s.disconnect());else s.disconnect()}clearPeers();stopMedia()}
+ useEffect(()=>{mounted.current=true;const peerMap=peers.current,tracks=media.current;return()=>{mounted.current=false;joining.current=false;hasJoined.current=false;clearTimeout(joinRetry.current);const s=socket.current;socket.current=null;if(s){s.removeAllListeners();s.disconnect()}for(const p of peerMap.values())p.pc.close();peerMap.clear();for(const k of ['audio','video','screen']){if(tracks[k]){tracks[k].onended=null;tracks[k].stop();tracks[k]=null}}}},[room]);
  function send(id,payload){socket.current?.emit('signal',id,payload)}
  function ensurePeer(id,displayName='Participant'){
   if(id===socket.current?.id)return null;
@@ -152,26 +153,32 @@ export default function VideoMeet({entry='guest',create=false}){
   }catch(e){if(mounted.current)setError(e.name==='NotAllowedError'?'Screen sharing cancelled.':e.message||'Unable to share screen.')}finally{mediaBusy.current=false}
  }
  async function join(e){
-  e.preventDefault();if(joining.current||!valid)return;const display=name.trim();if(!display||display.length>60){setError('Enter your name (up to 60 characters).');return}if(!window.RTCPeerConnection){setError('WebRTC is not available in this browser.');return}
+  e?.preventDefault();if(joining.current||!valid)return;const display=name.trim();if(!display||display.length>60){setError('Enter your name (up to 60 characters).');return}if(!window.RTCPeerConnection){setError('WebRTC is not available in this browser.');return}
   joining.current=true;removed.current=false;setBusy(true);setError('');setStatus('Connecting…');if(!guestKey.current)guestKey.current=crypto.randomUUID();
   rtcIce.current=iceServers;const auth=entry==='account'?sessionStorage.getItem('manthan_token'):null;if(auth){try{const res=await fetch(server+'/api/v1/users/ice',{method:'POST',headers:{Authorization:'Bearer '+auth},signal:AbortSignal.timeout(6500)});if(res.ok){const data=await res.json();if(Array.isArray(data.iceServers)&&data.iceServers.length)rtcIce.current=data.iceServers}}catch{/* Direct STUN fallback */}}if(!mounted.current||!joining.current)return;const s=io(server,{autoConnect:false,reconnection:true,timeout:10000});socket.current=s;
- const completeJoin=result=>{setWaiting(false);setMessages(result.messages||[]);setHostId(result.hostId);setSelfId(s.id);setRoster(result.participants||[]);hasJoined.current=true;setStarted(previous=>previous||Date.now());setJoined(true);setBusy(false);setStatus('Connected');setNotice('');for(const p of result.participants||[])if(p.id!==s.id)offer(ensurePeer(p.id,p.name))};
+ const completeJoin=result=>{setWaiting(false);setMessages(result.messages||[]);setHostId(result.hostId);setSelfId(s.id);setRoster(result.participants||[]);hasJoined.current=true;resumeAttempt.current=false;meetingStarted.current ||= Date.now();saveMeetingSession(room,{entry,name:display,guestKey:guestKey.current,started:meetingStarted.current,username:userData?.username});setStarted(meetingStarted.current);setJoined(true);setBusy(false);setStatus('Connected');setNotice('');for(const p of result.participants||[])if(p.id!==s.id)offer(ensurePeer(p.id,p.name))};
   s.on('admitted',completeJoin);
-  s.on('admission-denied',({message})=>{setError(message||'The host declined your request');setWaiting(false);setBusy(false);setJoined(false);setStatus('Not admitted');joining.current=false;stopMedia();setCamera(false);setMic(false);setLocalStream(null);s.disconnect()});
+  s.on('admission-denied',({message})=>{clearMeetingSession(room,guestKey.current);resumeAttempt.current=false;setError(message||'The host declined your request');setWaiting(false);setBusy(false);setJoined(false);setStatus('Not admitted');joining.current=false;stopMedia();setCamera(false);setMic(false);setLocalStream(null);s.disconnect()});
   s.on('waiting-room',list=>{setRequests(Array.isArray(list)?list:[])});
-  s.on('connect',()=>{clearPeers();setRequests([]);setStatus('Joining meeting.');s.timeout(10000).emit('join-call',{room,name:display,guestKey:guestKey.current,create:create&&!hasJoined.current},(err,result)=>{
-   if(err||!result?.ok){setError(result?.message||'Unable to join meeting. Try again.');setWaiting(false);setBusy(false);setJoined(false);joining.current=false;stopMedia();setCamera(false);setMic(false);setSharing(false);setLocalStream(null);s.disconnect();return}
-   if(result.waiting){setWaiting(true);setStatus('Waiting for host approval');return}completeJoin(result);
-  })});
+  s.on('connect',()=>{clearPeers();setRequests([]);setStatus('Joining meeting.');let attempts=0;const attempt=()=>{if(socket.current!==s||!s.connected||!joining.current)return;s.timeout(10000).emit('join-call',{room,name:display,guestKey:guestKey.current,create:create&&!hasJoined.current&&!resumeAttempt.current},(err,result)=>{
+   if(socket.current!==s||!s.connected||!joining.current)return;
+   if((err||result?.retryable)&&(resumeAttempt.current||hasJoined.current)&&attempts++<20){setStatus('Restoring meeting.');joinRetry.current=setTimeout(attempt,3000);return}
+   if(err||!result?.ok){clearMeetingSession(room,guestKey.current);resumeAttempt.current=false;setError(result?.message||'Unable to restore meeting. Ask the host for a current invite.');setWaiting(false);setBusy(false);setJoined(false);joining.current=false;stopMedia();setCamera(false);setMic(false);setSharing(false);setLocalStream(null);s.disconnect();return}
+   if(result.waiting){setWaiting(true);setJoined(false);setStatus('Waiting for host approval');return}completeJoin(result);
+  })};attempt()});
   s.on('room-state',state=>{setHostId(state.hostId);setRoster(state.participants||[]);for(const member of state.participants||[])if(member.id!==s.id&&peers.current.has(member.id)){peers.current.get(member.id).name=member.name}refresh()});
   s.on('removed-from-room',()=>{removed.current=true;setError('The meeting host removed you.');setStatus('Removed by host');setJoined(false);setBusy(false);setCamera(false);setMic(false);setSharing(false);setLocalStream(null);teardown()});
   s.on('user-joined',p=>ensurePeer(p.id,p.name));s.on('user-left',removePeer);s.on('signal',onSignal);
   s.on('chat-message',m=>setMessages(old=>old.some(x=>x.id===m.id)?old:[...old.slice(-99),m]));
-  s.on('disconnect',reason=>{if(removed.current)return;clearPeers();setStatus('Reconnecting…');if(reason==='io server disconnect'){setError('Disconnected from meeting. Rejoin to continue.');setJoined(false);joining.current=false;setBusy(false)}});
-  s.on('connect_error',()=>{setStatus('Connection unavailable');setError('Could not reach the meeting server. Check your connection.');setBusy(false);if(!hasJoined.current){joining.current=false;s.disconnect()}});
+  s.on('disconnect',reason=>{clearTimeout(joinRetry.current);if(removed.current)return;clearPeers();setStatus('Reconnecting…');if(reason==='io server disconnect'){setError('Disconnected from meeting. Rejoin to continue.');setJoined(false);joining.current=false;setBusy(false)}});
+  s.on('connect_error',()=>{setStatus('Connection unavailable');setError('Could not reach the meeting server. Check your connection.');setBusy(false);if(!hasJoined.current&&!resumeAttempt.current){joining.current=false;s.disconnect()}});
   s.connect();
  }
-  async function copyInvite(){try{await navigator.clipboard.writeText(invite);setNotice('Meeting link copied. Share it with invited participants.')}catch{setInviteOpen(true);setNotice('Select the link and copy it manually.')}}
+ const refreshSession=useEffectEvent(()=>{if(hasJoined.current&&guestKey.current)saveMeetingSession(room,{entry,name,guestKey:guestKey.current,started:meetingStarted.current,username:userData?.username})});
+ useEffect(()=>{if(!joined)return;const timer=setInterval(()=>refreshSession(),15000);const refreshOnHide=()=>{if(document.visibilityState==='hidden')refreshSession()};document.addEventListener('visibilitychange',refreshOnHide);return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',refreshOnHide)}},[joined,room]);
+ const autoResume=useEffectEvent(()=>{if(resume&&!joining.current)join()});
+ useEffect(()=>{const timer=setTimeout(()=>autoResume(),0);return()=>clearTimeout(timer)},[room]);
+   async function copyInvite(){try{await navigator.clipboard.writeText(invite);setNotice('Meeting link copied. Share it with invited participants.')}catch{setInviteOpen(true);setNotice('Select the link and copy it manually.')}}
  async function shareInvite(){if(!navigator.share){setInviteOpen(true);return}try{await navigator.share({title:'Join my ManthanMeet meeting',text:'Join this meeting using the invite link.',url:invite})}catch(e){if(e.name!=='AbortError')setInviteOpen(true)}}
  function chat(e){e.preventDefault();if(!message.trim()||!socket.current?.connected)return;socket.current.timeout(5000).emit('chat-message',message,(err,res)=>{if(err||!res?.ok)setError(res?.message||'Message not sent');else setMessage('')})}
  function decideAdmission(id,admit){if(hostId!==selfId||!socket.current?.connected)return;socket.current.timeout(5000).emit('admission-decision',{id,admit},(err,res)=>{if(err||!res?.ok)setError(res?.message||'Unable to update request');else setNotice(admit?'Participant admitted.':'Request declined.')})}

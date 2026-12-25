@@ -3,14 +3,16 @@ const validRoom=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{6,64}$/.test(x);
 export function connectToSocket(server,origins=[]){
  const io=new Server(server,{cors:{origin:(origin,callback)=>callback(null,!origin||origins.includes(origin)),methods:['GET','POST']},allowRequest:(req,callback)=>callback(null,!req.headers.origin||origins.includes(req.headers.origin)),maxHttpBufferSize:128*1024});
  const rooms=new Map();
+ const reconnectGraceMs=120000;
  const participants=room=>[...room.members].map(([id,name])=>({id,name,host:id===room.hostId}));
  const roomState=(key,room)=>io.to(key).emit("room-state",{hostId:room.hostId,participants:participants(room)});
- const waitingState=room=>io.to(room.hostId).emit('waiting-room',[...room.pending].map(([id,p])=>({id,name:p.name,requestedAt:p.requestedAt})));
+ const waitingState=room=>{if(room.hostId)io.to(room.hostId).emit('waiting-room',[...room.pending].map(([id,p])=>({id,name:p.name,requestedAt:p.requestedAt})))};
  const result=room=>({ok:true,participants:participants(room),messages:room.messages,hostId:room.hostId});
  const discardWaiting=(socket,notify=true)=>{const key=socket.data.waitingRoom;if(!key)return;socket.data.waitingRoom=undefined;const room=rooms.get(key),pending=room?.pending.get(socket.id);if(pending){clearTimeout(pending.timer);room.pending.delete(socket.id);if(notify)waitingState(room)}};
  const denyWaiting=(key,room,id,message)=>{const pending=room.pending.get(id);if(!pending)return;clearTimeout(pending.timer);room.pending.delete(id);const target=io.sockets.sockets.get(id);if(target?.data.waitingRoom===key){target.data.waitingRoom=undefined;target.emit('admission-denied',{message})}};
- const exit=socket=>{discardWaiting(socket);const key=socket.data.room;if(!key)return;const room=rooms.get(key);socket.data.room=undefined;socket.leave(key);if(!room)return;room.members.delete(socket.id);io.to(key).emit('user-left',socket.id);if(!room.members.size){for(const id of room.pending.keys())denyWaiting(key,room,id,'The host ended this meeting.');rooms.delete(key)}else{if(room.hostId===socket.id)room.hostId=room.members.keys().next().value;roomState(key,room);waitingState(room)}};
- const enter=(socket,key,room,name,guestKey,respond)=>{discardWaiting(socket,false);socket.join(key);socket.data.room=key;socket.data.guestKey=guestKey;room.members.set(socket.id,name);if(room.admitted.size<200)room.admitted.add(guestKey);respond(result(room));socket.to(key).emit('user-joined',{id:socket.id,name});roomState(key,room);waitingState(room)};
+ const closeRoom=(key,room)=>{clearTimeout(room.idleTimer);for(const id of room.pending.keys())denyWaiting(key,room,id,'The host ended this meeting.');if(rooms.get(key)===room)rooms.delete(key)};
+ const exit=(socket,unexpected=false)=>{discardWaiting(socket);const key=socket.data.room;if(!key)return;const room=rooms.get(key);socket.data.room=undefined;socket.leave(key);if(!room)return;room.members.delete(socket.id);if(!unexpected)room.admitted.delete(socket.data.guestKey);io.to(key).emit('user-left',socket.id);if(!room.members.size){if(!unexpected){closeRoom(key,room);return}room.hostId=null;clearTimeout(room.idleTimer);room.idleTimer=setTimeout(()=>{if(!room.members.size)closeRoom(key,room)},reconnectGraceMs);room.idleTimer.unref?.()}else{if(room.hostId===socket.id)room.hostId=room.members.keys().next().value;roomState(key,room);waitingState(room)}};
+ const enter=(socket,key,room,name,guestKey,respond)=>{discardWaiting(socket,false);clearTimeout(room.idleTimer);room.idleTimer=null;if(!room.hostId)room.hostId=socket.id;socket.join(key);socket.data.room=key;socket.data.guestKey=guestKey;room.members.set(socket.id,name);if(room.admitted.size<200)room.admitted.add(guestKey);respond(result(room));socket.to(key).emit('user-joined',{id:socket.id,name});roomState(key,room);waitingState(room)};
  io.on('connection',socket=>{
   const reject=(ack,message)=>{if(typeof ack==='function')ack({ok:false,message})};
   const budget=(kind,max,period)=>{const t=Date.now();let x=socket.data[kind];if(!x||t-x.at>=period)x=socket.data[kind]={at:t,count:0};return ++x.count<=max};
@@ -24,7 +26,7 @@ export function connectToSocket(server,origins=[]){
    if(socket.data.room===key&&existing?.members.has(socket.id))return ack(result(existing));
    if(socket.data.waitingRoom===key&&existing?.pending.has(socket.id))return ack({ok:true,waiting:true});
    if(existing?.members.size>=8)return reject(ack,'Meeting is full (8 participants)');
-   if(existing&&[...existing.members.keys()].some(id=>io.sockets.sockets.get(id)?.data.guestKey===guestKey))return reject(ack,'This meeting session is already active');
+   if(existing&&[...existing.members.keys()].some(id=>io.sockets.sockets.get(id)?.data.guestKey===guestKey))return ack({ok:false,retryable:true,message:'This meeting session is already active'});
    if(!existing&&data.create!==true)return reject(ack,'The host has not started this meeting. Ask for a current invite.');
    exit(socket);let room=rooms.get(key);
    if(!room){room={members:new Map(),messages:[],hostId:socket.id,blocked:new Set(),admitted:new Set(),pending:new Map()};rooms.set(key,room);return enter(socket,key,room,name,guestKey,ack)}
@@ -72,7 +74,7 @@ export function connectToSocket(server,origins=[]){
    room.blocked.add(target.data.guestKey);target.emit('removed-from-room',{message:'The meeting host removed you.'});exit(target);target.disconnect(true);
    if(typeof ack==='function')ack({ok:true});
   });
-  socket.on('leave-call',()=>exit(socket));socket.on('disconnect',()=>exit(socket));
+  socket.on('leave-call',ack=>{exit(socket);if(typeof ack==='function')ack({ok:true})});socket.on('disconnect',()=>exit(socket,true));
  });
  return io;
 }
